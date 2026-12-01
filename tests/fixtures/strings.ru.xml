@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Переводы -->
+    <string name="dont">Не \"цитируй\" меня</string>
+    <string name="unindexed">%s: %d новых</string>
+    <string name="removed" tools:ignore="UnusedResources">Удалённая</string>
+    <plurals name="items_count">
+        <!-- русские формы -->
+        <item quantity="one">%d предмет</item>
+        <item quantity="other">%d предметов</item>
+    </plurals>
+    <dimen name="padding">8dp</dimen>
+</resources>

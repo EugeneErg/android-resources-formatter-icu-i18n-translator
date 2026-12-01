@@ -22,6 +22,22 @@ use const LIBXML_NONET;
  */
 final readonly class ResourcesReader
 {
+    /**
+     * The <resources> element of a file; external entities are never loaded.
+     *
+     * @throws AndroidResourceException
+     */
+    public static function load(string $xml): DOMElement
+    {
+        $document = new DOMDocument();
+
+        if ($xml === '' || !@$document->loadXML($xml, LIBXML_NONET) || $document->documentElement?->nodeName !== 'resources') {
+            throw new AndroidResourceException('Not an Android resources file: the root must be <resources>.');
+        }
+
+        return $document->documentElement;
+    }
+
     private static function isReference(DOMElement $element): bool
     {
         return preg_match('/^\\s*[@?]/', $element->textContent) === 1 && $element->getElementsByTagName('*')->length === 0;
@@ -64,26 +80,10 @@ final readonly class ResourcesReader
      */
     public function read(string $xml): array
     {
-        $document = new DOMDocument();
-
-        if ($xml === '' || !@$document->loadXML($xml, LIBXML_NONET) || $document->documentElement?->nodeName !== 'resources') {
-            throw new AndroidResourceException('Not an Android resources file: the root must be <resources>.');
-        }
-
         $resources = [];
 
-        foreach ($document->documentElement->childNodes as $node) {
-            if (!$node instanceof DOMElement || $node->getAttribute('name') === '' || $node->getAttribute('translatable') === 'false') {
-                continue;
-            }
-
-            $name = $node->getAttribute('name');
-            $resource = match ($node->nodeName) {
-                'string' => self::isReference($node) ? null : new StringResource($name, AndroidText::read($node), $node->getAttribute('formatted') !== 'false'),
-                'plurals' => new PluralsResource($name, self::quantities($node)),
-                'string-array' => new StringArrayResource($name, array_map(AndroidText::read(...), self::items($node))),
-                default => null,
-            };
+        foreach (self::load($xml)->childNodes as $node) {
+            $resource = $node instanceof DOMElement ? $this->resource($node) : null;
 
             if ($resource !== null) {
                 $resources[] = $resource;
@@ -91,5 +91,24 @@ final readonly class ResourcesReader
         }
 
         return $resources;
+    }
+
+    /**
+     * The translatable text of one element of <resources>, null for anything else.
+     */
+    public function resource(DOMElement $node): PluralsResource|StringArrayResource|StringResource|null
+    {
+        if ($node->getAttribute('name') === '' || $node->getAttribute('translatable') === 'false') {
+            return null;
+        }
+
+        $name = $node->getAttribute('name');
+
+        return match ($node->nodeName) {
+            'string' => self::isReference($node) ? null : new StringResource($name, AndroidText::read($node), $node->getAttribute('formatted') !== 'false'),
+            'plurals' => new PluralsResource($name, self::quantities($node)),
+            'string-array' => new StringArrayResource($name, array_map(AndroidText::read(...), self::items($node))),
+            default => null,
+        };
     }
 }

@@ -15,7 +15,13 @@ $translator = new Translator(/* … */, formatters: ['android' => new AndroidXml
 
 $translator->addFile('android', 'strings.xml', file_get_contents('res/values/strings.xml'), 'en');
 $translator->importTranslations('android', 'strings.xml', file_get_contents('res/values-de/strings.xml'), 'de');
+
+// a new file
 file_put_contents('res/values-ru/strings.xml', $translator->getFile('android', 'strings.xml', 'ru'));
+
+// or the file as it is, with the Russian texts written in: comments, tools: attributes and the rest stay
+$current = file_get_contents('res/values-ru/strings.xml');
+file_put_contents('res/values-ru/strings.xml', $translator->updateFile('android', 'strings.xml', $current, 'ru'));
 ```
 
 ## Two formatters
@@ -55,10 +61,20 @@ Do not use 1.0.0. It passed messages to the translator as strings, which the tra
 `Hello %1$s` came back as `Hello {0}`. 2.0 works with translator 3.0, and a test runs the whole import and export
 path through the real translator.
 
-## Not kept
+## Updating a file
 
-The file is rebuilt from the translator's tree, so comments, `tools:` attributes and the order of resources other
-than strings are not preserved. Strings keep their order.
+`updateFile()` (core 3.1) writes the texts into the file as it is:
+
+- a resource that already says the same is not touched: its escaping, CDATA and printf form (`%s` rather than
+  `%1$s`) stay;
+- a changed resource keeps its element and attributes (`tools:ignore`…); one that changed its kind (a string that
+  became plurals) is replaced;
+- comments, `translatable="false"` strings, references and other resources (`dimen`, `integer-array`…) stay;
+- resources no longer in the source are removed; new ones are written after the resource before them in the
+  source, in its order.
+
+`getFile()` builds the file from the translator's tree: comments, `tools:` attributes and the resources that are
+not strings are not in it.
 
 ## Development
 
