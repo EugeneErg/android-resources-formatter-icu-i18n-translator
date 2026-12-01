@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <string name="dont">Don\'t \"quote\" me\nplease</string>
+    <string name="bold">Hello <b>%1$s</b>!</string>
+    <string name="cdata"><![CDATA[<a href="https://example.com">link</a>]]></string>
+    <string name="sale" formatted="false">50% off</string>
+    <string name="literal" formatted="false">%s is not a placeholder</string>
+    <string name="spaces">\u0020\u0020two \u0020spaces \u0020</string>
+    <string name="tom">Tom &amp; Jerry</string>
+    <string name="welcome">Welcome, <xliff:g id="name" example="Bob">%1$s</xliff:g>!</string>
+    <string name="money">Total: %1$.2f</string>
+    <string name="unindexed">%1$s has %2$d new</string>
+    <plurals name="items_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string-array name="days">
+        <item>Mon</item>
+        <item>Tue\'s</item>
+    </string-array>
+</resources>

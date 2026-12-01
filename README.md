@@ -1,0 +1,65 @@
+# Android resources formatter
+
+[`strings.xml`](https://developer.android.com/guide/topics/resources/string-resource) files for
+[eugene-erg/icu-i18n-translator](https://github.com/EugeneErg/ICU-i18n-translator): import the strings of an app,
+export translations that the app uses natively, with `getString()` and `getQuantityString()`.
+
+```bash
+composer require eugene-erg/android-resources-formatter-icu-i18n-translator
+```
+
+```php
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidXmlFormatter;
+
+$translator = new Translator(/* … */, formatters: ['android' => new AndroidXmlFormatter()]);
+
+$translator->addFile('android', 'strings.xml', file_get_contents('res/values/strings.xml'), 'en');
+file_put_contents('res/values-ru/strings.xml', $translator->getFile('android', 'strings.xml', 'ru'));
+```
+
+## Two formatters
+
+| | `AndroidXmlFormatter` | `AndroidIcuXmlFormatter` |
+|---|---|---|
+| Strings in the file | printf: `Hi %1$s, %2$d new` | ICU: `Hi {name}, {count, plural, …}` |
+| The app formats with | `getString(id, args)`, `getQuantityString()` | `android.icu.text.MessageFormat` (API 24+) |
+| Plurals | `<plurals>` | an ICU plural inside a `<string>` |
+
+## What is handled
+
+- **Escapes** are resolved on import and written back on export: `\'` `\"` `\\` `\n` `\t` `\@` `\?` `\uXXXX`.
+  An apostrophe is always escaped on export, because an unescaped one breaks the build. Whitespace collapses as aapt
+  collapses it, and `"quoted"` spans keep their spaces. Spaces that aapt would drop are written as `\u0020`.
+- **Markup** stays in the text: `<b>`, `<i>`, `<a href>`, `<xliff:g>`, CDATA, `&amp;`. Translators see it and keep it.
+  If a provider breaks a tag, the text is written escaped, so the app still builds.
+- **Not imported**: `translatable="false"`, references (`@string/other`, `?attr/x`) and other resource types (`dimen`,
+  `color`, `integer-array`). These are not texts to translate.
+- **printf ↔ ICU** comes from [printf-format-parser](https://github.com/EugeneErg/printf-format-parser) in its Java dialect.
+  `%1$.2f` becomes `{0, number, ::.00 group-off rounding-mode-half-up}`, which prints exactly what Android prints.
+  Formats without an exact ICU counterpart (`%x`, `%5d`, `%e`) fail with the resource name, not silently.
+- **Plain text**: `50% off`, or `formatted="false"`, is not a format. It is imported as text, and a text with `%` and no
+  arguments is exported with `formatted="false"`.
+- **Plurals**: `<plurals name="files">` becomes `{files, plural, one {…} other {…}}`. In Android the quantity is a separate
+  argument of `getQuantityString()`, so the selector is named after the resource and the items keep their own `%1$d`.
+  All CLDR categories (`zero`, `one`, `two`, `few`, `many`, `other`) map one to one.
+- **A plural inside a sentence** (`You have {0, plural, …} in {1}`) is moved to the top on export, since `<plurals>`
+  covers a whole string. `#` of a numbered selector becomes `%1$d`.
+
+What Android cannot express fails with the resource name instead of being changed: `select`, `selectordinal`, two
+plurals in one string, exact numbers (`=0`), an offset, named variables, and `#` of a named selector.
+
+## Not kept
+
+The file is rebuilt from the translator's tree, so comments, `tools:` attributes and the order of resources other
+than strings are not preserved. Strings keep their order.
+
+## Development
+
+```bash
+composer check    # pint --test, phpstan (level max, strict rules) and phpunit
+composer coverage
+```
+
+## License
+
+MIT

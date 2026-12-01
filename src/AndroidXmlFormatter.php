@@ -4,526 +4,204 @@ declare(strict_types=1);
 
 namespace EugeneErg\AndroidResourcesFormatterIcuI18nTranslator;
 
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\DataTransferObjects\XmlPlurals;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\DataTransferObjects\XmlString;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\DataTransferObjects\XmlStringArray;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Parser\AndroidStringsBuilder;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Parser\AndroidStringsParser;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\ValueObjects\FormatFlag;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\ValueObjects\FormatType;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\ValueObjects\PrintFormat;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Exceptions\AndroidResourceException;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Resources\PluralsResource;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Resources\StringArrayResource;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Resources\StringResource;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesReader;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesWriter;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Date;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Duration;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Message;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\Currency;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\DecimalSeparator;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\Format;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\Grouping;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\MeasureUnit;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\Notation;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\Precision;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\PrecisionFraction;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\Sign;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\Skeleton;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Number\UnitWidth;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Ordinal;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Pattern;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\AbstractSelect;
+use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Plural;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\SpellOut;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Text;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Time;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Variable;
 use EugeneErg\ICUMessageFormatParser\Parser;
-use RuntimeException;
+use EugeneErg\PrintfFormatParser\Dialect;
+use EugeneErg\PrintfFormatParser\Exceptions\PrintfExceptionInterface;
+use EugeneErg\PrintfFormatParser\Icu\IcuConverter;
+use EugeneErg\PrintfFormatParser\PrintfParser;
+use EugeneErg\PrintfFormatParser\Specifier;
+use Throwable;
 
+use function array_slice;
 use function count;
 use function is_string;
-use function strlen;
 
-use const PREG_SET_ORDER;
-use const PREG_UNMATCHED_AS_NULL;
-use const SORT_NUMERIC;
-
+/**
+ * Native Android resources: printf strings ("%1$s", "%2$d"), <plurals> and <string-array>,
+ * read and written as an app uses them with getString() and getQuantityString().
+ *
+ * - A printf argument N is the ICU variable {N-1}; numbers keep their exact printf format.
+ * - <plurals name="x"> is {x, plural, …}: the quantity is a separate argument in Android,
+ *   so the selector is named after the resource and the items keep their own arguments.
+ * - A text without arguments ("50% off", formatted="false") is plain text.
+ * - A plural inside a sentence is moved to the top, since <plurals> covers a whole string.
+ * - What Android cannot express (select, two plurals, "=0", an offset, a printf format
+ *   without an ICU equivalent) fails with the resource name instead of being changed.
+ */
 final readonly class AndroidXmlFormatter implements FormatterInterface
 {
+    private IcuConverter $icu;
+
+    private PrintfParser $printf;
+
     public function __construct(
-        private AndroidStringsBuilder $androidStringsBuilder,
-        private AndroidStringsParser $androidStringsParser,
-        private Parser $parser,
+        private Parser $parser = new Parser(),
+        private ResourcesReader $reader = new ResourcesReader(),
+        private ResourcesWriter $writer = new ResourcesWriter(),
     ) {
-    }
-
-    public function format(FilePathContainer $file): string
-    {
-        $result = [];
-
-        foreach ($file->children as $name => $child) {
-            if ($child instanceof FilePathContainer) {
-                $result[$name] = $this->makeArray($child, (string) $name);
-            } else {
-                $result[$name] = $this->icuToPrintF($child, true);
-            }
-        }
-
-        return $this->androidStringsBuilder->build($result);
+        $this->icu = new IcuConverter(Dialect::Java, $parser);
+        $this->printf = new PrintfParser(Dialect::Java);
     }
 
     public function parse(string $content): FilePathContainer
     {
-        $items = $this->androidStringsParser->parse($content);
-        $result = [];
+        $children = [];
 
-        foreach ($items as $name => $item) {
-            if ($item instanceof XmlString) {
-                $result[$name] = $this->printFtoIcu($item->value);
-            } elseif ($item instanceof XmlStringArray) {
-                $children = [];
-
-                foreach ($item->items as $key => $child) {
-                    $children[$key] = $this->printFtoIcu($child);
-                }
-
-                $result[$name] = new FilePathContainer($children);
-            } else {
-                $options = [];
-
-                foreach ($item->items as $key => $child) {
-                    $options[$key] = $this->parser->parse($this->printFtoIcu($child))->types;
-                }
-
-                $result[$name] = new Types([Plural::create($name, $options)]);
+        foreach ($this->reader->read($content) as $resource) {
+            try {
+                $children[$resource->name] = match (true) {
+                    $resource instanceof StringResource => $this->toIcu($resource->text, $resource->formatted),
+                    $resource instanceof PluralsResource => new Types([Plural::create($resource->name, array_map(
+                        fn (string $text): array => $this->parser->parse($this->toIcu($text))->types,
+                        $resource->items,
+                    ))]),
+                    $resource instanceof StringArrayResource => new FilePathContainer(array_map(fn (string $text): string => $this->toIcu($text), $resource->items)),
+                };
+            } catch (PrintfExceptionInterface $exception) {
+                throw AndroidResourceException::forKey($resource->name, $exception);
             }
         }
 
-        return new FilePathContainer($result);
+        return new FilePathContainer($children);
+    }
+
+    public function format(FilePathContainer $file): string
+    {
+        $resources = [];
+
+        foreach ($file->children as $name => $child) {
+            $name = (string) $name;
+
+            try {
+                $resources[] = $child instanceof FilePathContainer
+                    ? new StringArrayResource($name, $this->arrayItems($child))
+                    : $this->message($name, is_string($child) ? $this->parser->parse($child) : $child);
+            } catch (Throwable $exception) {
+                throw AndroidResourceException::forKey($name, $exception);
+            }
+        }
+
+        return $this->writer->write($resources);
+    }
+
+    private function toIcu(string $text, bool $formatted = true): string
+    {
+        if (!$formatted || !$this->printf->isFormat($text)) {
+            return $this->parser->quote($text);
+        }
+
+        $parts = $this->printf->parse($text);
+        $takesArguments = array_filter($parts, static fn (Specifier|string $part): bool => $part instanceof Specifier && $part->takesArgument()) !== [];
+
+        // "100%%" without arguments is shown as written by getString(): keep it as text
+        return $takesArguments ? $this->icu->toIcu($text) : $this->parser->quote($text);
+    }
+
+    private function message(string $name, Types $types): PluralsResource|StringResource
+    {
+        $plural = $this->topPlural($types);
+
+        if ($plural === null) {
+            $text = $this->icu->fromIcu($types);
+
+            return new StringResource($name, $text, $this->hasArguments($types) || !str_contains($text, '%'));
+        }
+
+        if ($plural->numbers !== [] || $plural->offset !== 0) {
+            throw new AndroidResourceException('Android plurals have no exact numbers (=N) and no offset.');
+        }
+
+        $hash = preg_match('/^\\d+$/', $plural->value) === 1
+            ? $this->parser->parse('{' . $plural->value . ', number, ::precision-integer group-off}')->types[0]
+            : null;
+        $items = [];
+
+        foreach ($plural->getOptions() as $quantity => $option) {
+            $option = $option->map(static function (ICUTypeInterface $type) use ($plural, $hash): ICUTypeInterface {
+                if (!$plural->isHash($type)) {
+                    return $type;
+                }
+
+                // "#" is the quantity, which a printf string can show only as one of its arguments
+                return $hash ?? throw new AndroidResourceException("\"#\" of {{$plural->value}} has no printf argument; use a numbered selector like {0, plural, …}.");
+            });
+            $items[(string) $quantity] = $this->icu->fromIcu($option);
+        }
+
+        return new PluralsResource($name, $items);
     }
 
     /**
-     * @return array<int, PrintFormat|string>
+     * The message as one plural over the whole text: "{n, plural, one {# file} other {# files}} left"
+     * becomes "{n, plural, one {# file left} other {# files left}}".
      */
-    private function parseString(string $input): array
+    private function topPlural(Types $types): Plural|null
     {
-        $pattern = <<<'EOD'
-            {
-                        (?<spec>
-                            %
-                            (?:(?<index>\d+)\$)?
-                            (?<flags>[
-            EOD . implode('', array_column(FormatFlag::cases(), 'value')) . <<<'EOD'
-            ]*)
-                            (?<width>\d+)?
-                            (?:\.(?<precision>\d+))?
-                            (?<type>[
-            EOD . implode('', array_column(FormatType::cases(), 'value')) . <<<'EOD'
-            ])
-                        )
-                        |
-                        (?<text>[^%]+)
-                    }xu
-            EOD;
-        preg_match_all($pattern, $input, $matches, PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL);
+        $selects = array_filter($types->types, static fn (ICUTypeInterface $type): bool => $type instanceof AbstractSelect);
 
-        $consumed = implode('', array_column($matches, 0));
-
-        if ($consumed !== $input) {
-            throw new RuntimeException('Unsupported format specifier in: ' . $input);
+        if ($selects === []) {
+            return null;
         }
 
-        $result = [];
+        $plural = reset($selects);
 
-        foreach ($matches as $match) {
-            if ($match['text'] !== null) {
-                $result[] = (string) $match['text'];
-
-                continue;
-            }
-
-            $index = $match['index'] === null ? null : (int) $match['index'];
-            $flagStr = (string) ($match['flags'] ?? '');
-            $flags = $flagStr !== '' ? array_map([FormatFlag::class, 'from'], str_split($flagStr)) : [];
-            $width = $match['width'] === null ? null : (int) $match['width'];
-            $precision = $match['precision'] === null ? null : (int) $match['precision'];
-            $type = FormatType::from((string) $match['type']);
-            $result[] = new PrintFormat(type: $type, index: $index, width: $width, precision: $precision, flags: $flags);
+        if (count($selects) > 1 || !$plural instanceof Plural) {
+            throw new AndroidResourceException('Android has a plural over a whole string only: no select, selectordinal or second plural.');
         }
 
-        return $result;
+        $position = (int) array_key_first($selects);
+        $before = array_slice($types->types, 0, $position);
+        $after = array_slice($types->types, $position + 1);
+
+        return $before === [] && $after === []
+            ? $plural
+            : $plural->withOptions(array_map(
+                static fn (Types $option): Types => new Types([...$before, ...$option->types, ...$after]),
+                $plural->getOptions(),
+            ));
     }
 
-    private function makeArray(FilePathContainer $path, string $name): XmlStringArray
+    private function hasArguments(Types $types): bool
     {
-        $result = [];
-        $children = $path->children;
-        ksort($children, SORT_NUMERIC);
+        return $types->getAllVariables() !== [];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function arrayItems(FilePathContainer $array): array
+    {
+        $children = $array->children;
+        ksort($children);
 
         if (!array_is_list($children)) {
-            throw new RuntimeException('Invalid string-array: ' . $name);
+            throw new AndroidResourceException('A string-array has items 0, 1, 2…, not named keys.');
         }
 
-        foreach ($path->children as $child) {
-            if (!$child instanceof Types && !is_string($child)) {
-                throw new RuntimeException('Nested FilePathContainer not supported inside string-array: ' . $name);
+        return array_map(function (FilePathContainer|string|Types $item): string {
+            if ($item instanceof FilePathContainer) {
+                throw new AndroidResourceException('A string-array cannot contain another array.');
             }
 
-            $result[] = $this->icuTypesToPrintF($this->toTypes($child));
-        }
+            $types = is_string($item) ? $this->parser->parse($item) : $item;
 
-        return new XmlStringArray($result);
-    }
-
-    private function toTypes(Types|string $value): Types
-    {
-        return $value instanceof Types ? $value : $this->parser->parse($value);
-    }
-
-    private function icuToPrintF(Types|string $value, bool $tryPlural): XmlString|XmlPlurals
-    {
-        $value = $this->toTypes($value);
-
-        if (
-            $tryPlural
-            && count($value->types) === 1
-            && $value->types[0] instanceof Plural
-            && $value->types[0]->numbers === []
-        ) {
-            $icuPlural = $value->types[0];
-            $items = [];
-            $namedOptions = [
-                'zero' => $icuPlural->zero,
-                'one' => $icuPlural->one,
-                'two' => $icuPlural->two,
-                'few' => $icuPlural->few,
-                'many' => $icuPlural->many,
-            ];
-
-            foreach ($namedOptions as $key => $option) {
-                if ($option !== null) {
-                    $items[$key] = $this->icuTypesToPrintF($option);
-                }
+            if ($this->topPlural($types) !== null) {
+                throw new AndroidResourceException('A string-array item cannot be a plural.');
             }
 
-            $items['other'] = $this->icuTypesToPrintF($icuPlural->other);
-
-            return new XmlPlurals($items);
-        }
-
-        return new XmlString($this->icuTypesToPrintF($value));
-    }
-
-    private function icuTypesToPrintF(Types $value): string
-    {
-        $result = [];
-
-        foreach ($value->types as $item) {
-            $result[] = match (true) {
-                $item instanceof Date => $this->icuDateToPrintF($item),
-                $item instanceof Duration => $this->icuDurationToPrintF($item),
-                $item instanceof Number => $this->icuNumberToPrintF($item),
-                $item instanceof Ordinal => $this->icuOrdinalToPrintF($item),
-                $item instanceof Pattern => $this->icuPatternToPrintF($item),
-                $item instanceof SpellOut => $this->icuSpellOutToPrintF($item),
-                $item instanceof Text => $this->icuTextToPrintF($item),
-                $item instanceof Time => $this->icuTimeToPrintF($item),
-                $item instanceof Variable => $this->icuVariableToPrintF($item),
-                default => throw new RuntimeException('Unexpected icu type: ' . $item::class),
-            };
-        }
-
-        return implode('', $result);
-    }
-
-    private function printFtoIcu(string $value): string
-    {
-        $items = $this->parseString($value);
-        $result = [];
-        $position = 0;
-
-        foreach ($items as $item) {
-            if ($item instanceof PrintFormat) {
-                $itemValue = $item->toIcuPattern($position);
-
-                if ($item->index === null) {
-                    ++$position;
-                }
-
-                if ($itemValue === null) {
-                    throw new RuntimeException('Unexpected print format: ' . $itemValue);
-                }
-
-                $result[] = $itemValue;
-            } else {
-                $result[] = $this->parser->quote((string) $item);
-            }
-        }
-
-        return implode('', $result);
-    }
-
-    private function icuDateToPrintF(Date $item): string
-    {
-        throw new RuntimeException('Not implemented');
-    }
-
-    private function icuDurationToPrintF(Duration $item): string
-    {
-        throw new RuntimeException('Not implemented');
-    }
-
-    /**
-     * Преобразует ICU {N, number, ...} обратно в printf-спецификатор.
-     *
-     * Поддерживается только подмножество, достижимое из {@see PrintFormat::toIcuPattern()}
-     * без флага группировки (','), который в ICU не имеет однозначного обратного
-     * соответствия и поэтому игнорируется.
-     */
-    private function icuNumberToPrintF(Number $item): string
-    {
-        $icuIndex = PrintFormat::argIndex($item->value);
-
-        if ($icuIndex === null) {
-            throw new RuntimeException('Not implemented');
-        }
-
-        $index = $icuIndex + 1;
-
-        if ($item->options instanceof Skeleton) {
-            return (string) $this->numberSkeletonToPrintFormat($item->options, $index);
-        }
-
-        // $item->options is Message here
-        if (
-            count($item->options->values) === 1
-            && $item->options->values[0] instanceof Pattern
-        ) {
-            return (string) $this->decimalPatternToPrintFormat($item->options->values[0]->value, $index);
-        }
-
-        throw new RuntimeException('Not implemented');
-    }
-
-    private function numberSkeletonToPrintFormat(Skeleton $skeleton, int $index): PrintFormat
-    {
-        if (
-            $skeleton->format instanceof Currency
-            || $skeleton->format instanceof MeasureUnit
-            || $skeleton->format === Format::Percent
-            || $skeleton->format === Format::Permille
-            || $skeleton->format === Format::BaseUnit
-            || $skeleton->unitWidth !== UnitWidth::Short
-            || $skeleton->scale !== 1.0
-            || $skeleton->roundingMode !== null
-            || $skeleton->decimalSeparator !== DecimalSeparator::Auto
-            || $skeleton->numberingSystem !== null
-        ) {
-            throw new RuntimeException('Not implemented');
-        }
-
-        $flags = match ($skeleton->sign) {
-            Sign::Auto => [],
-            Sign::Always => [FormatFlag::ForceSign],
-            Sign::Accounting, Sign::AccountingAlways, Sign::AccountingExceptZero, Sign::AccountingNegative => [FormatFlag::Parentheses],
-            Sign::Never, Sign::ExceptZero, Sign::Negative => throw new RuntimeException('Not implemented'),
-        };
-
-        $flags = match ($skeleton->grouping) {
-            Grouping::Auto => $flags,
-            Grouping::Thousands => [...$flags, FormatFlag::GroupThousands],
-            Grouping::Off, Grouping::Min2, Grouping::OnAligned => throw new RuntimeException('Not implemented'),
-        };
-
-        // Научная нотация: только дефолтная точность (как генерирует toIcuPattern()).
-        if ($skeleton->notation === Notation::Scientific) {
-            if (
-                $skeleton->format !== Format::Decimal
-                || $skeleton->integerWidth !== null
-                || !$skeleton->precision instanceof PrecisionFraction
-                || $skeleton->precision->minFraction !== 6
-                || $skeleton->precision->maxFraction !== 6
-                || $skeleton->precision->trailingZeroHideIfWhole
-                || $skeleton->precision->minSignificantDigits !== null
-                || $skeleton->precision->maxSignificantDigits !== null
-                || $skeleton->precision->significantDigitsMode !== null
-            ) {
-                throw new RuntimeException('Not implemented');
-            }
-
-            return new PrintFormat(FormatType::Scientific, $index, flags: $flags);
-        }
-
-        if ($skeleton->notation !== Notation::Standard) {
-            throw new RuntimeException('Not implemented');
-        }
-
-        if ($skeleton->format !== Format::Decimal && $skeleton->format !== Format::Integer) {
-            throw new RuntimeException('Not implemented');
-        }
-
-        $precision = $skeleton->precision;
-
-        if ($precision === Precision::Integer) {
-            if ($skeleton->integerWidth !== null) {
-                if ($skeleton->integerWidth->truncateAt !== null) {
-                    throw new RuntimeException('Not implemented');
-                }
-
-                return new PrintFormat(
-                    FormatType::Decimal,
-                    $index,
-                    width: $skeleton->integerWidth->zeroFillTo,
-                    flags: [...$flags, FormatFlag::ZeroPad],
-                );
-            }
-
-            return new PrintFormat(FormatType::Decimal, $index, flags: $flags);
-        }
-
-        if (!$precision instanceof PrecisionFraction) {
-            throw new RuntimeException('Not implemented');
-        }
-
-        if (
-            $precision->trailingZeroHideIfWhole
-            || $precision->minSignificantDigits !== null
-            || $precision->significantDigitsMode !== null
-            || $precision->maxFraction === null
-        ) {
-            throw new RuntimeException('Not implemented');
-        }
-
-        // "::"-дефолт для Decimal (min=0, max=2): соответствует %f без точности,
-        // либо %0Nd, если задана ширина с заполнением нулями.
-        if ($skeleton->format === Format::Decimal && $precision->minFraction === 0 && $precision->maxFraction === 2) {
-            if ($skeleton->integerWidth !== null) {
-                if ($skeleton->integerWidth->truncateAt !== null) {
-                    throw new RuntimeException('Not implemented');
-                }
-
-                return new PrintFormat(
-                    FormatType::Decimal,
-                    $index,
-                    width: $skeleton->integerWidth->zeroFillTo,
-                    flags: [...$flags, FormatFlag::ZeroPad],
-                );
-            }
-
-            return new PrintFormat(FormatType::Float, $index, flags: $flags);
-        }
-
-        if ($precision->minFraction === $precision->maxFraction) {
-            $width = null;
-
-            if ($skeleton->integerWidth !== null) {
-                if ($skeleton->integerWidth->truncateAt !== null) {
-                    throw new RuntimeException('Not implemented');
-                }
-
-                $width = $skeleton->integerWidth->zeroFillTo + ($precision->minFraction > 0 ? $precision->minFraction + 1 : 0);
-                $flags[] = FormatFlag::ZeroPad;
-            }
-
-            return new PrintFormat(FormatType::Float, $index, width: $width, precision: $precision->minFraction, flags: $flags);
-        }
-
-        throw new RuntimeException('Not implemented');
-    }
-
-    /**
-     * Разбирает DecimalFormat-паттерн (без skeleton, например "#.##" или "00000.##")
-     * обратно в printf-спецификатор.
-     */
-    private function decimalPatternToPrintFormat(string $pattern, int $index): PrintFormat
-    {
-        $flags = [];
-
-        if (str_contains($pattern, ';')) {
-            [$positive, $negative] = explode(';', $pattern, 2);
-
-            if ($negative === '(' . $positive . ')') {
-                $flags[] = FormatFlag::Parentheses;
-                $pattern = $positive;
-            } elseif (
-                str_starts_with($positive, '+')
-                && str_starts_with($negative, '-')
-                && substr($positive, 1) === substr($negative, 1)
-            ) {
-                $flags[] = FormatFlag::ForceSign;
-                $pattern = substr($positive, 1);
-            } else {
-                throw new RuntimeException('Not implemented');
-            }
-        }
-
-        if (preg_match('{^0+$}', $pattern) === 1) {
-            return new PrintFormat(FormatType::Decimal, $index, width: strlen($pattern), flags: [...$flags, FormatFlag::ZeroPad]);
-        }
-
-        if ($pattern === '#,##0') {
-            return new PrintFormat(FormatType::Decimal, $index, flags: [...$flags, FormatFlag::GroupThousands]);
-        }
-
-        if ($pattern === '#') {
-            return new PrintFormat(FormatType::Float, $index, precision: 0, flags: $flags);
-        }
-
-        if (preg_match('{^#\\.(#+)$}', $pattern, $matches) === 1) {
-            return new PrintFormat(FormatType::Float, $index, precision: strlen($matches[1]), flags: $flags);
-        }
-
-        if (preg_match('{^(0+)\\.(#+)$}', $pattern, $matches) === 1) {
-            return new PrintFormat(
-                FormatType::Float,
-                $index,
-                width: strlen($matches[1]) + strlen($matches[2]) + 1,
-                precision: strlen($matches[2]),
-                flags: [...$flags, FormatFlag::ZeroPad],
-            );
-        }
-
-        throw new RuntimeException('Not implemented');
-    }
-
-    private function icuOrdinalToPrintF(Ordinal $item): string
-    {
-        throw new RuntimeException('Not implemented');
-    }
-
-    private function icuPatternToPrintF(Pattern $item): string
-    {
-        return $this->quote($item->value);
-    }
-
-    private function icuSpellOutToPrintF(SpellOut $item): string
-    {
-        throw new RuntimeException('Not implemented');
-    }
-
-    private function icuTextToPrintF(Text $item): string
-    {
-        return $this->quote($item->value);
-    }
-
-    private function icuTimeToPrintF(Time $item): string
-    {
-        throw new RuntimeException('Not implemented');
-    }
-
-    private function icuVariableToPrintF(Variable $item): string
-    {
-        $icuIndex = PrintFormat::argIndex($item->value);
-
-        if ($icuIndex === null) {
-            throw new RuntimeException('Not implemented');
-        }
-
-        return (string) new PrintFormat(FormatType::String, $icuIndex + 1);
-    }
-
-    private function quote(string $value): string
-    {
-        return str_replace(['%', "\n"], ['%%', '%n'], $value);
+            return $this->icu->fromIcu($types);
+        }, $children);
     }
 }

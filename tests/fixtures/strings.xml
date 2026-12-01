@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2" xmlns:tools="http://schemas.android.com/tools">
+    <!-- A comment -->
+    <string name="dont">Don\'t \"quote\" me\nplease</string>
+    <string name="bold">Hello <b>%1$s</b>!</string>
+    <string name="app_id" translatable="false">com.example.app</string>
+    <string name="alias">@string/dont</string>
+    <string name="cdata"><![CDATA[<a href="https://example.com">link</a>]]></string>
+    <string name="sale">50% off</string>
+    <string name="literal" formatted="false">%s is not a placeholder</string>
+    <string name="spaces">"  two  spaces  "</string>
+    <string name="tom">Tom &amp; Jerry</string>
+    <string name="welcome">Welcome, <xliff:g id="name" example="Bob">%1$s</xliff:g>!</string>
+    <string name="money">Total: %1$.2f</string>
+    <string name="unindexed">%s has %d new</string>
+    <plurals name="items_count">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <string-array name="days">
+        <item>Mon</item>
+        <item>Tue\'s</item>
+    </string-array>
+    <dimen name="padding">4dp</dimen>
+    <integer-array name="numbers"><item>1</item></integer-array>
+</resources>
