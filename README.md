@@ -14,6 +14,7 @@ use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidXmlFormatter;
 $translator = new Translator(/* … */, formatters: ['android' => new AndroidXmlFormatter()]);
 
 $translator->addFile('android', 'strings.xml', file_get_contents('res/values/strings.xml'), 'en');
+$translator->importTranslations('android', 'strings.xml', file_get_contents('res/values-de/strings.xml'), 'de');
 file_put_contents('res/values-ru/strings.xml', $translator->getFile('android', 'strings.xml', 'ru'));
 ```
 
@@ -47,6 +48,12 @@ file_put_contents('res/values-ru/strings.xml', $translator->getFile('android', '
 
 What Android cannot express fails with the resource name instead of being changed: `select`, `selectordinal`, two
 plurals in one string, exact numbers (`=0`), an offset, named variables, and `#` of a named selector.
+
+## Version 1.0.0
+
+Do not use 1.0.0. It passed messages to the translator as strings, which the translator stores as plain text, so
+`Hello %1$s` came back as `Hello {0}`. 2.0 works with translator 3.0, and a test runs the whole import and export
+path through the real translator.
 
 ## Not kept
 

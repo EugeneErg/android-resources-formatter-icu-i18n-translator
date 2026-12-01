@@ -11,7 +11,10 @@ use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Resources\StringResourc
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesReader;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesWriter;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
+use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
+use EugeneErg\IcuI18nTranslator\Syntax\TextSyntax;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\AbstractSelect;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Contracts\ICUTypeInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Plural;
@@ -26,7 +29,6 @@ use Throwable;
 
 use function array_slice;
 use function count;
-use function is_string;
 
 /**
  * Native Android resources: printf strings ("%1$s", "%2$d"), <plurals> and <string-array>,
@@ -46,6 +48,8 @@ final readonly class AndroidXmlFormatter implements FormatterInterface
 
     private PrintfParser $printf;
 
+    private TextSyntax $text;
+
     public function __construct(
         private Parser $parser = new Parser(),
         private ResourcesReader $reader = new ResourcesReader(),
@@ -53,9 +57,15 @@ final readonly class AndroidXmlFormatter implements FormatterInterface
     ) {
         $this->icu = new IcuConverter(Dialect::Java, $parser);
         $this->printf = new PrintfParser(Dialect::Java);
+        $this->text = new TextSyntax($parser);
     }
 
-    public function parse(string $content): FilePathContainer
+    public function languages(): FileLanguages
+    {
+        return FileLanguages::One;
+    }
+
+    public function parse(string $content, string $locale): TranslationFile
     {
         $children = [];
 
@@ -64,30 +74,30 @@ final readonly class AndroidXmlFormatter implements FormatterInterface
                 $children[$resource->name] = match (true) {
                     $resource instanceof StringResource => $this->toIcu($resource->text, $resource->formatted),
                     $resource instanceof PluralsResource => new Types([Plural::create($resource->name, array_map(
-                        fn (string $text): array => $this->parser->parse($this->toIcu($text))->types,
+                        fn (string $text): array => $this->toIcu($text)->types,
                         $resource->items,
                     ))]),
-                    $resource instanceof StringArrayResource => new FilePathContainer(array_map(fn (string $text): string => $this->toIcu($text), $resource->items)),
+                    $resource instanceof StringArrayResource => new FilePathContainer(array_map(fn (string $text): Types => $this->toIcu($text), $resource->items)),
                 };
             } catch (PrintfExceptionInterface $exception) {
                 throw AndroidResourceException::forKey($resource->name, $exception);
             }
         }
 
-        return new FilePathContainer($children);
+        return TranslationFile::single($locale, new FilePathContainer($children));
     }
 
-    public function format(FilePathContainer $file): string
+    public function format(TranslationFile $file): string
     {
         $resources = [];
 
-        foreach ($file->children as $name => $child) {
+        foreach ($file->first()->children as $name => $child) {
             $name = (string) $name;
 
             try {
                 $resources[] = $child instanceof FilePathContainer
                     ? new StringArrayResource($name, $this->arrayItems($child))
-                    : $this->message($name, is_string($child) ? $this->parser->parse($child) : $child);
+                    : $this->message($name, $child);
             } catch (Throwable $exception) {
                 throw AndroidResourceException::forKey($name, $exception);
             }
@@ -96,17 +106,17 @@ final readonly class AndroidXmlFormatter implements FormatterInterface
         return $this->writer->write($resources);
     }
 
-    private function toIcu(string $text, bool $formatted = true): string
+    private function toIcu(string $text, bool $formatted = true): Types
     {
         if (!$formatted || !$this->printf->isFormat($text)) {
-            return $this->parser->quote($text);
+            return $this->text->toIcu($text, 'und');
         }
 
         $parts = $this->printf->parse($text);
         $takesArguments = array_filter($parts, static fn (Specifier|string $part): bool => $part instanceof Specifier && $part->takesArgument()) !== [];
 
         // "100%%" without arguments is shown as written by getString(): keep it as text
-        return $takesArguments ? $this->icu->toIcu($text) : $this->parser->quote($text);
+        return $takesArguments ? $this->parser->parse($this->icu->toIcu($text)) : $this->text->toIcu($text, 'und');
     }
 
     private function message(string $name, Types $types): PluralsResource|StringResource
@@ -190,12 +200,10 @@ final readonly class AndroidXmlFormatter implements FormatterInterface
             throw new AndroidResourceException('A string-array has items 0, 1, 2…, not named keys.');
         }
 
-        return array_map(function (FilePathContainer|string|Types $item): string {
-            if ($item instanceof FilePathContainer) {
+        return array_map(function (FilePathContainer|Types $types): string {
+            if ($types instanceof FilePathContainer) {
                 throw new AndroidResourceException('A string-array cannot contain another array.');
             }
-
-            $types = is_string($item) ? $this->parser->parse($item) : $item;
 
             if ($this->topPlural($types) !== null) {
                 throw new AndroidResourceException('A string-array item cannot be a plural.');
