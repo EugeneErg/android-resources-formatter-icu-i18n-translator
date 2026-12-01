@@ -7,6 +7,7 @@ namespace Tests;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidIcuXmlFormatter;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidXmlFormatter;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use EugeneErg\ICUMessageFormatParser\Parser;
@@ -27,7 +28,7 @@ final class FormatOverTest extends TestCase
      */
     private static function file(array $messages): TranslationFile
     {
-        return TranslationFile::single('en', new FilePathContainer(array_map((new Parser())->parse(...), $messages)));
+        return TranslationFile::single('en', new FilePathContainer(array_map(static fn (string $message): Message => new Message((new Parser())->parse($message)), $messages)));
     }
 
     #[Test]
@@ -77,7 +78,7 @@ final class FormatOverTest extends TestCase
     public function anUnchangedArrayAndAnUnreadableText(): void
     {
         $base = self::HEAD . "<resources>\n    <string-array name=\"d\">\n      <item>Mo</item>\n    </string-array>\n    <string name=\"b\">{broken</string>\n</resources>\n";
-        $file = TranslationFile::single('en', new FilePathContainer(['d' => new FilePathContainer([(new Parser())->parse('Mo')]), 'b' => (new Parser())->parse('Fixed')]));
+        $file = TranslationFile::single('en', new FilePathContainer(['d' => new FilePathContainer([new Message((new Parser())->parse('Mo'))]), 'b' => new Message((new Parser())->parse('Fixed'))]));
         $expected = str_replace('{broken', 'Fixed', $base);
 
         $this->assertSame($expected, (new AndroidIcuXmlFormatter())->formatOver($file, $base));
@@ -104,8 +105,8 @@ final class FormatOverTest extends TestCase
     {
         $base = self::HEAD . "<resources>\n    <!-- kept -->\n    <string name=\"a\">{n, plural, one {# file} other {# files}}</string>\n    <string-array name=\"days\">\n        <item>Mo</item>\n    </string-array>\n</resources>\n";
         $file = TranslationFile::single('en', new FilePathContainer([
-            'a' => (new Parser())->parse('{n, plural, one {# file} other {# files}}'),
-            'days' => new FilePathContainer([(new Parser())->parse('Mon')]),
+            'a' => new Message((new Parser())->parse('{n, plural, one {# file} other {# files}}')),
+            'days' => new FilePathContainer([new Message((new Parser())->parse('Mon'))]),
         ]));
 
         $this->assertSame(

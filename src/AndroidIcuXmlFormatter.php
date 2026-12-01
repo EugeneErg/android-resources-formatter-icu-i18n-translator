@@ -12,6 +12,7 @@ use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesReader;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesUpdater;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesWriter;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\MergingFormatterInterface;
@@ -39,14 +40,29 @@ final readonly class AndroidIcuXmlFormatter implements MergingFormatterInterface
     ) {
     }
 
-    private static function same(FilePathContainer|Types $first, FilePathContainer|Types $second): bool
+    private static function same(FilePathContainer|Message $first, FilePathContainer|Message $second): bool
     {
-        if ($first instanceof Types || $second instanceof Types) {
-            return $first instanceof Types && $second instanceof Types && (string) $first === (string) $second;
+        if ($first instanceof Message || $second instanceof Message) {
+            return $first instanceof Message && $second instanceof Message && (string) $first->types === (string) $second->types;
         }
 
-        return array_map('strval', array_filter($first->children, static fn (FilePathContainer|Types $item): bool => $item instanceof Types))
-            === array_map('strval', array_filter($second->children, static fn (FilePathContainer|Types $item): bool => $item instanceof Types));
+        return self::texts($first) === self::texts($second);
+    }
+
+    /**
+     * @return array<string>
+     */
+    private static function texts(FilePathContainer $array): array
+    {
+        $texts = [];
+
+        foreach ($array->children as $key => $item) {
+            if ($item instanceof Message) {
+                $texts[$key] = (string) $item->types;
+            }
+        }
+
+        return $texts;
     }
 
     public function languages(): FileLanguages
@@ -111,13 +127,13 @@ final readonly class AndroidIcuXmlFormatter implements MergingFormatterInterface
                     throw new AndroidResourceException("\"{$name}\": a string-array has items 0, 1, 2…, not named keys.");
                 }
 
-                $resources[] = new StringArrayResource($name, array_map(static function (FilePathContainer|Types $item) use ($name): string {
+                $resources[] = new StringArrayResource($name, array_map(static function (FilePathContainer|Message $item) use ($name): string {
                     return $item instanceof FilePathContainer
                         ? throw new AndroidResourceException("\"{$name}\": a string-array cannot contain another array.")
-                        : (string) $item;
+                        : (string) $item->types;
                 }, $items));
             } else {
-                $text = (string) $child;
+                $text = (string) $child->types;
                 $resources[] = new StringResource($name, $text, !str_contains($text, '%'));
             }
         }
@@ -125,15 +141,18 @@ final readonly class AndroidIcuXmlFormatter implements MergingFormatterInterface
         return $resources;
     }
 
-    private function messageOf(PluralsResource|StringArrayResource|StringResource $resource): FilePathContainer|Types
+    private function messageOf(PluralsResource|StringArrayResource|StringResource $resource): FilePathContainer|Message
     {
         return match (true) {
-            $resource instanceof StringResource => $this->parser->parse($resource->text),
-            $resource instanceof PluralsResource => new Types([Plural::create($resource->name, array_map(
+            $resource instanceof StringResource => new Message($this->parser->parse($resource->text)),
+            $resource instanceof PluralsResource => new Message(new Types([Plural::create($resource->name, array_map(
                 fn (string $text): array => $this->parser->parse($text)->types,
                 $resource->items,
-            ))]),
-            $resource instanceof StringArrayResource => new FilePathContainer(array_map($this->parser->parse(...), $resource->items)),
+            ))])),
+            $resource instanceof StringArrayResource => new FilePathContainer(array_map(
+                fn (string $text): Message => new Message($this->parser->parse($text)),
+                $resource->items,
+            )),
         };
     }
 }
