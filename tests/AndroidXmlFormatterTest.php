@@ -7,9 +7,9 @@ namespace Tests;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidXmlFormatter;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Exceptions\AndroidResourceException;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
-use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use MessageFormatter;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -30,18 +30,18 @@ final class AndroidXmlFormatterTest extends TestCase
 
         foreach ($file->children as $key => $child) {
             $result[(string) $key] = $child instanceof FilePathContainer
-                ? array_values(array_map(static fn (FilePathContainer|Types $item): string => $item instanceof FilePathContainer ? '' : (string) $item, $child->children))
-                : (string) $child;
+                ? array_values(array_map(static fn (FilePathContainer|Message $item): string => $item instanceof FilePathContainer ? '' : (string) $item->types, $child->children))
+                : (string) $child->types;
         }
 
         return $result;
     }
 
-    private static function message(FilePathContainer|Types $child): string
+    private static function message(FilePathContainer|Message $child): string
     {
         self::assertNotInstanceOf(FilePathContainer::class, $child);
 
-        return (string) $child;
+        return (string) $child->types;
     }
 
     private static function fixture(string $name): string

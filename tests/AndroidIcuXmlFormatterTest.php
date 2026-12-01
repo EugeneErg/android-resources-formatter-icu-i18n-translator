@@ -7,6 +7,7 @@ namespace Tests;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidIcuXmlFormatter;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Exceptions\AndroidResourceException;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use PHPUnit\Framework\Attributes\Test;
@@ -43,7 +44,8 @@ final class AndroidIcuXmlFormatterTest extends TestCase
         $this->assertArrayNotHasKey('hidden', $file->children);
         $legacy = $file->children['legacy'] ?? null;
         $this->assertNotInstanceOf(FilePathContainer::class, $legacy);
-        $this->assertSame('{legacy, plural, one {One {thing}} other {Many}}', (string) $legacy);
+        $this->assertInstanceOf(Message::class, $legacy);
+        $this->assertSame('{legacy, plural, one {One {thing}} other {Many}}', (string) $legacy->types);
         $this->assertSame(['Mon'], Files::strings($file)['days'] ?? null);
     }
 
