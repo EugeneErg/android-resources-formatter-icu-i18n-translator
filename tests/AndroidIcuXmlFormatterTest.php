@@ -7,8 +7,11 @@ namespace Tests;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidIcuXmlFormatter;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Exceptions\AndroidResourceException;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\FileLanguages;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\Files;
 
 /**
  * @internal
@@ -34,14 +37,14 @@ final class AndroidIcuXmlFormatterTest extends TestCase
     #[Test]
     public function stringsAreIcuMessages(): void
     {
-        $file = (new AndroidIcuXmlFormatter())->parse(self::FILE);
+        $file = (new AndroidIcuXmlFormatter())->parse(self::FILE, 'en')->first();
 
-        $this->assertSame("{count, plural, one {Don't lose # file} other {Don't lose # files}}", $file->children['files'] ?? null);
+        $this->assertSame("{count, plural, one {Don't lose # file} other {Don't lose # files}}", Files::strings($file)['files'] ?? null);
         $this->assertArrayNotHasKey('hidden', $file->children);
         $legacy = $file->children['legacy'] ?? null;
         $this->assertNotInstanceOf(FilePathContainer::class, $legacy);
         $this->assertSame('{legacy, plural, one {One {thing}} other {Many}}', (string) $legacy);
-        $this->assertEquals(new FilePathContainer(['Mon']), $file->children['days'] ?? null);
+        $this->assertSame(['Mon'], Files::strings($file)['days'] ?? null);
     }
 
     #[Test]
@@ -61,12 +64,31 @@ final class AndroidIcuXmlFormatterTest extends TestCase
                 </string-array>
             </resources>
 
-            XML, $formatter->format(new FilePathContainer([
+            XML, $formatter->format(Files::file([
             'files' => "{count, plural, one {Don't lose # file} other {Don't lose # files}}",
-            'legacy' => $formatter->parse(self::FILE)->children['legacy'] ?? '',
+            'legacy' => $formatter->parse(self::FILE, 'en')->first()->children['legacy'] ?? '',
             'percent' => '{0} is 50%',
-            'days' => new FilePathContainer([1 => 'Mon', 0 => 'Tue']),
+            'days' => [1 => 'Mon', 0 => 'Tue'],
         ])));
+    }
+
+    #[Test]
+    public function theWholePathKeepsIcu(): void
+    {
+        $memory = new InMemoryTranslator(['android' => new AndroidIcuXmlFormatter()], ['Hello, ' => 'Привет, ']);
+        $memory->translator->addFile('android', 'strings', '<resources><string name="hi">Hello, {name}</string></resources>', 'en');
+
+        $this->assertStringContainsString('<string name="hi">Привет, {name}</string>', $memory->translator->getFile('android', 'strings', 'ru'));
+        $this->assertSame(FileLanguages::One, (new AndroidIcuXmlFormatter())->languages());
+    }
+
+    #[Test]
+    public function invalidIcuNamesTheString(): void
+    {
+        $this->expectException(AndroidResourceException::class);
+        $this->expectExceptionMessage('"bad": ');
+
+        (new AndroidIcuXmlFormatter())->parse('<resources><string name="bad">{n, plural</string></resources>', 'en');
     }
 
     #[Test]
@@ -75,7 +97,7 @@ final class AndroidIcuXmlFormatterTest extends TestCase
         $this->expectException(AndroidResourceException::class);
         $this->expectExceptionMessage('"days": a string-array has items 0, 1, 2…');
 
-        (new AndroidIcuXmlFormatter())->format(new FilePathContainer(['days' => new FilePathContainer(['x' => 'X'])]));
+        (new AndroidIcuXmlFormatter())->format(Files::file(['days' => ['x' => 'X']]));
     }
 
     #[Test]
@@ -84,6 +106,6 @@ final class AndroidIcuXmlFormatterTest extends TestCase
         $this->expectException(AndroidResourceException::class);
         $this->expectExceptionMessage('"days": a string-array cannot contain another array.');
 
-        (new AndroidIcuXmlFormatter())->format(new FilePathContainer(['days' => new FilePathContainer([new FilePathContainer()])]));
+        (new AndroidIcuXmlFormatter())->format(Files::file(['days' => new FilePathContainer([new FilePathContainer()])]));
     }
 }

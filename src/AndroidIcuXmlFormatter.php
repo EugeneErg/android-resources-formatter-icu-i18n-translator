@@ -11,9 +11,12 @@ use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Resources\StringResourc
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesReader;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesWriter;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
+use EugeneErg\IcuI18nTranslator\FileLanguages;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Plural;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
+use EugeneErg\ICUMessageFormatParser\Exceptions\ExceptionInterface;
 use EugeneErg\ICUMessageFormatParser\Parser;
 
 /**
@@ -33,29 +36,38 @@ final readonly class AndroidIcuXmlFormatter implements FormatterInterface
     ) {
     }
 
-    public function parse(string $content): FilePathContainer
+    public function languages(): FileLanguages
+    {
+        return FileLanguages::One;
+    }
+
+    public function parse(string $content, string $locale): TranslationFile
     {
         $children = [];
 
         foreach ($this->reader->read($content) as $resource) {
-            $children[$resource->name] = match (true) {
-                $resource instanceof StringResource => $resource->text,
-                $resource instanceof PluralsResource => new Types([Plural::create($resource->name, array_map(
-                    fn (string $text): array => $this->parser->parse($text)->types,
-                    $resource->items,
-                ))]),
-                $resource instanceof StringArrayResource => new FilePathContainer($resource->items),
-            };
+            try {
+                $children[$resource->name] = match (true) {
+                    $resource instanceof StringResource => $this->parser->parse($resource->text),
+                    $resource instanceof PluralsResource => new Types([Plural::create($resource->name, array_map(
+                        fn (string $text): array => $this->parser->parse($text)->types,
+                        $resource->items,
+                    ))]),
+                    $resource instanceof StringArrayResource => new FilePathContainer(array_map($this->parser->parse(...), $resource->items)),
+                };
+            } catch (ExceptionInterface $exception) {
+                throw AndroidResourceException::forKey($resource->name, $exception);
+            }
         }
 
-        return new FilePathContainer($children);
+        return TranslationFile::single($locale, new FilePathContainer($children));
     }
 
-    public function format(FilePathContainer $file): string
+    public function format(TranslationFile $file): string
     {
         $resources = [];
 
-        foreach ($file->children as $name => $child) {
+        foreach ($file->first()->children as $name => $child) {
             $name = (string) $name;
 
             if ($child instanceof FilePathContainer) {
@@ -66,7 +78,7 @@ final readonly class AndroidIcuXmlFormatter implements FormatterInterface
                     throw new AndroidResourceException("\"{$name}\": a string-array has items 0, 1, 2…, not named keys.");
                 }
 
-                $resources[] = new StringArrayResource($name, array_map(static function (FilePathContainer|string|Types $item) use ($name): string {
+                $resources[] = new StringArrayResource($name, array_map(static function (FilePathContainer|Types $item) use ($name): string {
                     return $item instanceof FilePathContainer
                         ? throw new AndroidResourceException("\"{$name}\": a string-array cannot contain another array.")
                         : (string) $item;

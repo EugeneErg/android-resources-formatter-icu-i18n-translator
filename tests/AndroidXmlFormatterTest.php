@@ -7,11 +7,14 @@ namespace Tests;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidXmlFormatter;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Exceptions\AndroidResourceException;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\FileLanguages;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use MessageFormatter;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\Files;
 
 /**
  * @internal
@@ -27,14 +30,14 @@ final class AndroidXmlFormatterTest extends TestCase
 
         foreach ($file->children as $key => $child) {
             $result[(string) $key] = $child instanceof FilePathContainer
-                ? array_values(array_map(static fn (FilePathContainer|string|Types $item): string => $item instanceof FilePathContainer ? '' : (string) $item, $child->children))
+                ? array_values(array_map(static fn (FilePathContainer|Types $item): string => $item instanceof FilePathContainer ? '' : (string) $item, $child->children))
                 : (string) $child;
         }
 
         return $result;
     }
 
-    private static function message(FilePathContainer|string|Types $child): string
+    private static function message(FilePathContainer|Types $child): string
     {
         self::assertNotInstanceOf(FilePathContainer::class, $child);
 
@@ -49,10 +52,10 @@ final class AndroidXmlFormatterTest extends TestCase
     #[Test]
     public function aRealFileIsReadAsIcu(): void
     {
-        $file = (new AndroidXmlFormatter())->parse(self::fixture('strings.xml'));
+        $file = (new AndroidXmlFormatter())->parse(self::fixture('strings.xml'), 'en')->first();
 
         $this->assertSame([
-            'dont' => "Don''t \"quote\" me\nplease",
+            'dont' => "Don't \"quote\" me\nplease",
             'bold' => 'Hello <b>{0}</b>!',
             'cdata' => '<![CDATA[<a href="https://example.com">link</a>]]>',
             'sale' => '50% off',
@@ -60,10 +63,10 @@ final class AndroidXmlFormatterTest extends TestCase
             'spaces' => '  two  spaces  ',
             'tom' => 'Tom &amp; Jerry',
             'welcome' => 'Welcome, <xliff:g id="name" example="Bob">{0}</xliff:g>!',
-            'money' => 'Total: {0, number, ::.00 group-off rounding-mode-half-up}',
-            'unindexed' => '{0} has {1, number, ::precision-integer group-off} new',
+            'money' => 'Total: {0, number, ::.00 ,_ rounding-mode-half-up}',
+            'unindexed' => '{0} has {1, number, ::precision-integer ,_} new',
             'items_count' => '{items_count, plural, one {{0, number, ::precision-integer ,_} item} other {{0, number, ::precision-integer ,_} items}}',
-            'days' => ['Mon', "Tue''s"],
+            'days' => ['Mon', "Tue's"],
         ], self::strings($file));
     }
 
@@ -71,16 +74,16 @@ final class AndroidXmlFormatterTest extends TestCase
     public function aRealFileIsWrittenBackNatively(): void
     {
         $formatter = new AndroidXmlFormatter();
-        $written = $formatter->format($formatter->parse(self::fixture('strings.xml')));
+        $written = $formatter->format($formatter->parse(self::fixture('strings.xml'), 'en'));
 
         $this->assertSame(self::fixture('strings.expected.xml'), $written);
-        $this->assertSame($written, $formatter->format($formatter->parse($written)), 'a written file reads and writes the same');
+        $this->assertSame($written, $formatter->format($formatter->parse($written, 'en')), 'a written file reads and writes the same');
     }
 
     #[Test]
     public function readMessagesPrintLikeAndroid(): void
     {
-        $file = (new AndroidXmlFormatter())->parse(self::fixture('strings.xml'))->children;
+        $file = (new AndroidXmlFormatter())->parse(self::fixture('strings.xml'), 'en')->first()->children;
 
         $this->assertSame('Total: 3.10', MessageFormatter::formatMessage('en', self::message($file['money']), [3.1]));
         $this->assertSame('Ann has 1234 new', MessageFormatter::formatMessage('en', self::message($file['unindexed']), ['Ann', 1234]));
@@ -90,10 +93,10 @@ final class AndroidXmlFormatterTest extends TestCase
     #[Test]
     public function aTranslationIsWrittenAsResources(): void
     {
-        $written = (new AndroidXmlFormatter())->format(new FilePathContainer([
+        $written = (new AndroidXmlFormatter())->format(Files::file([
             'greeting' => "C'est {0} !",
             'files' => '{files, plural, one {{0, number, ::precision-integer group-off} fichier} other {{0, number, ::precision-integer group-off} fichiers}}',
-            'menu' => new FilePathContainer([1 => 'Deux', 0 => 'Un']),
+            'menu' => [1 => 'Deux', 0 => 'Un'],
         ]));
 
         $this->assertStringContainsString('<string name="greeting">C\\\'est %1$s !</string>', $written);
@@ -102,9 +105,37 @@ final class AndroidXmlFormatterTest extends TestCase
     }
 
     #[Test]
+    public function theWholePathKeepsPrintfArguments(): void
+    {
+        $memory = new InMemoryTranslator(['android' => new AndroidXmlFormatter()], ['Hello, ' => 'Привет, ', ' item' => ' товар', ' items' => ' товаров']);
+        $memory->translator->addFile('android', 'strings', <<<'XML'
+            <resources>
+                <string name="hi">Hello, %1$s</string>
+                <plurals name="n">
+                    <item quantity="one">%d item</item>
+                    <item quantity="other">%d items</item>
+                </plurals>
+            </resources>
+            XML, 'en');
+
+        $this->assertSame(<<<'XML'
+            <?xml version="1.0" encoding="utf-8"?>
+            <resources>
+                <string name="hi">Привет, %1$s</string>
+                <plurals name="n">
+                    <item quantity="one">%1$d товар</item>
+                    <item quantity="other">%1$d товаров</item>
+                </plurals>
+            </resources>
+
+            XML, $memory->translator->getFile('android', 'strings', 'ru'));
+        $this->assertSame(FileLanguages::One, (new AndroidXmlFormatter())->languages());
+    }
+
+    #[Test]
     public function aPluralInsideASentenceCoversTheWholeString(): void
     {
-        $written = (new AndroidXmlFormatter())->format(new FilePathContainer([
+        $written = (new AndroidXmlFormatter())->format(Files::file([
             'left' => 'You have {0, plural, one {# file} other {# files}} in {1}.',
         ]));
 
@@ -115,7 +146,7 @@ final class AndroidXmlFormatterTest extends TestCase
     #[Test]
     public function pluralsKeepEveryCategory(): void
     {
-        $written = (new AndroidXmlFormatter())->format(new FilePathContainer([
+        $written = (new AndroidXmlFormatter())->format(Files::file([
             'n' => '{n, plural, zero {z} one {o} two {t} few {f} many {m} other {x}}',
         ]));
 
@@ -131,7 +162,7 @@ final class AndroidXmlFormatterTest extends TestCase
         $this->expectException(AndroidResourceException::class);
         $this->expectExceptionMessage('"key"');
 
-        (new AndroidXmlFormatter())->format(new FilePathContainer(['key' => $message]));
+        (new AndroidXmlFormatter())->format(Files::file(['key' => $message]));
     }
 
     /**
@@ -160,29 +191,32 @@ final class AndroidXmlFormatterTest extends TestCase
         $this->expectException(AndroidResourceException::class);
         $this->expectExceptionMessage('"hex"');
 
-        (new AndroidXmlFormatter())->parse('<resources><string name="hex">Color %x</string></resources>');
+        (new AndroidXmlFormatter())->parse('<resources><string name="hex">Color %x</string></resources>', 'en');
     }
 
+    /**
+     * @param array<array-key, mixed> $file
+     */
     #[DataProvider('provideArraysAreListsOfTextsCases')]
     #[Test]
-    public function arraysAreListsOfTexts(FilePathContainer $file): void
+    public function arraysAreListsOfTexts(array $file): void
     {
         $this->expectException(AndroidResourceException::class);
         $this->expectExceptionMessage('"a"');
 
-        (new AndroidXmlFormatter())->format($file);
+        (new AndroidXmlFormatter())->format(Files::file($file));
     }
 
     /**
-     * @return iterable<string, array{FilePathContainer}>
+     * @return iterable<string, array{array<array-key, mixed>}>
      */
     public static function provideArraysAreListsOfTextsCases(): iterable
     {
-        yield 'named items' => [new FilePathContainer(['a' => new FilePathContainer(['x' => 'X'])])];
+        yield 'named items' => [['a' => ['x' => 'X']]];
 
-        yield 'nested array' => [new FilePathContainer(['a' => new FilePathContainer([new FilePathContainer()])])];
+        yield 'nested array' => [['a' => [[]]]];
 
-        yield 'plural item' => [new FilePathContainer(['a' => new FilePathContainer(['{n, plural, other {x}}'])])];
+        yield 'plural item' => [['a' => ['{n, plural, other {x}}']]];
     }
 
     #[Test]
@@ -190,6 +224,6 @@ final class AndroidXmlFormatterTest extends TestCase
     {
         $this->expectException(AndroidResourceException::class);
 
-        (new AndroidXmlFormatter())->parse('<html/>');
+        (new AndroidXmlFormatter())->parse('<html/>', 'en');
     }
 }
