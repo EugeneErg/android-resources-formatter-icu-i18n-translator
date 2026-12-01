@@ -4,93 +4,79 @@ declare(strict_types=1);
 
 namespace EugeneErg\AndroidResourcesFormatterIcuI18nTranslator;
 
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\DataTransferObjects\XmlString;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\DataTransferObjects\XmlStringArray;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Parser\AndroidStringsBuilder;
-use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Parser\AndroidStringsParser;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Exceptions\AndroidResourceException;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Resources\PluralsResource;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Resources\StringArrayResource;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Resources\StringResource;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesReader;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Xml\ResourcesWriter;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\FormatterInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Plural;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
 use EugeneErg\ICUMessageFormatParser\Parser;
-use RuntimeException;
 
-use function is_string;
-
-use const SORT_NUMERIC;
-
+/**
+ * Android resources whose strings are ICU messages, formatted by the app with
+ * android.icu.text.MessageFormat (API 24+): "{count, plural, one {# file} other {# files}}".
+ *
+ * The XML side (escapes, markup, translatable="false") is the same as in AndroidXmlFormatter;
+ * the texts are taken as ICU as they are. A <plurals> element, if present, becomes an ICU
+ * plural named after the resource; every message is written as a <string>.
+ */
 final readonly class AndroidIcuXmlFormatter implements FormatterInterface
 {
     public function __construct(
-        private AndroidStringsBuilder $androidStringsBuilder,
-        private AndroidStringsParser $androidStringsParser,
-        private Parser $parser,
+        private Parser $parser = new Parser(),
+        private ResourcesReader $reader = new ResourcesReader(),
+        private ResourcesWriter $writer = new ResourcesWriter(),
     ) {
-    }
-
-    public function format(FilePathContainer $file): string
-    {
-        $result = [];
-
-        foreach ($file->children as $name => $child) {
-            if ($child instanceof FilePathContainer) {
-                $result[$name] = $this->makeArray($child, (string) $name);
-            } else {
-                $result[$name] = new XmlString((string) $child);
-            }
-        }
-
-        return $this->androidStringsBuilder->build($result);
     }
 
     public function parse(string $content): FilePathContainer
     {
-        $items = $this->androidStringsParser->parse($content);
-        $result = [];
+        $children = [];
 
-        foreach ($items as $name => $item) {
-            if ($item instanceof XmlString) {
-                $result[$name] = $item->value;
-            } elseif ($item instanceof XmlStringArray) {
-                $children = [];
-
-                foreach ($item->items as $key => $child) {
-                    $children[$key] = $child;
-                }
-
-                $result[$name] = new FilePathContainer($children);
-            } else {
-                $options = [];
-
-                foreach ($item->items as $key => $child) {
-                    $options[$key] = $this->parser->parse($this->parser->quote($child))->types;
-                }
-
-                $result[$name] = new Types([Plural::create($name, $options)]);
-            }
+        foreach ($this->reader->read($content) as $resource) {
+            $children[$resource->name] = match (true) {
+                $resource instanceof StringResource => $resource->text,
+                $resource instanceof PluralsResource => new Types([Plural::create($resource->name, array_map(
+                    fn (string $text): array => $this->parser->parse($text)->types,
+                    $resource->items,
+                ))]),
+                $resource instanceof StringArrayResource => new FilePathContainer($resource->items),
+            };
         }
 
-        return new FilePathContainer($result);
+        return new FilePathContainer($children);
     }
 
-    private function makeArray(FilePathContainer $path, string $name): XmlStringArray
+    public function format(FilePathContainer $file): string
     {
-        $result = [];
-        $children = $path->children;
-        ksort($children, SORT_NUMERIC);
+        $resources = [];
 
-        if (!array_is_list($children)) {
-            throw new RuntimeException('Invalid string-array: ' . $name);
-        }
+        foreach ($file->children as $name => $child) {
+            $name = (string) $name;
 
-        foreach ($path->children as $child) {
-            if (!is_string($child)) {
-                throw new RuntimeException('String-array items must be strings in ICU formatter');
+            if ($child instanceof FilePathContainer) {
+                $items = $child->children;
+                ksort($items);
+
+                if (!array_is_list($items)) {
+                    throw new AndroidResourceException("\"{$name}\": a string-array has items 0, 1, 2…, not named keys.");
+                }
+
+                $resources[] = new StringArrayResource($name, array_map(static function (FilePathContainer|string|Types $item) use ($name): string {
+                    return $item instanceof FilePathContainer
+                        ? throw new AndroidResourceException("\"{$name}\": a string-array cannot contain another array.")
+                        : (string) $item;
+                }, $items));
+            } else {
+                $text = (string) $child;
+                $resources[] = new StringResource($name, $text, !str_contains($text, '%'));
             }
-
-            $result[] = $child;
         }
 
-        return new XmlStringArray($result);
+        return $this->writer->write($resources);
     }
 }
