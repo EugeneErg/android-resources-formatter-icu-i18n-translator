@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidIcuXmlFormatter;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidXmlFormatter;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
+use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
+use EugeneErg\IcuI18nTranslator\Testing\InMemoryTranslator;
+use EugeneErg\ICUMessageFormatParser\Parser;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Writing into a strings.xml as it is: what the translator does not store stays.
+ *
+ * @internal
+ */
+final class FormatOverTest extends TestCase
+{
+    private const HEAD = '<?xml version="1.0" encoding="utf-8"?>' . "\n";
+
+    /**
+     * @param array<string, string> $messages
+     */
+    private static function file(array $messages): TranslationFile
+    {
+        return TranslationFile::single('en', new FilePathContainer(array_map((new Parser())->parse(...), $messages)));
+    }
+
+    #[Test]
+    public function commentsAttributesAndOtherResourcesStay(): void
+    {
+        $russian = $this->fixture('strings.ru.xml');
+        $memory = new InMemoryTranslator(['android' => new AndroidXmlFormatter()], ['Hello ' => 'Привет ', '!' => '!', 'Mon' => 'Пн', "Tue's" => 'Вт', '50% off' => 'Скидка 50%']);
+        $memory->translator->addFile('android', 'strings', $this->fixture('strings.xml'), 'en');
+        $memory->translator->importTranslations('android', 'strings', $russian, 'ru');
+
+        // unchanged texts keep their form ("%s: %d"), new ones come in the order of the source,
+        // "removed" is gone from the source, the dimen and the comments stay
+        $this->assertSame($this->fixture('strings.ru.updated.xml'), $memory->translator->updateFile('android', 'strings', $russian, 'ru'));
+    }
+
+    #[Test]
+    public function aChangedTextKeepsItsElementAndAttributes(): void
+    {
+        $base = self::HEAD . "<resources xmlns:tools=\"http://schemas.android.com/tools\">\n    <string name=\"a\" tools:ignore=\"Typos\" formatted=\"false\">Old</string>\n</resources>\n";
+
+        $this->assertSame(
+            self::HEAD . "<resources xmlns:tools=\"http://schemas.android.com/tools\">\n    <string name=\"a\" tools:ignore=\"Typos\">New</string>\n</resources>\n",
+            (new AndroidXmlFormatter())->formatOver(self::file(['a' => 'New']), $base),
+        );
+    }
+
+    #[Test]
+    public function aResourceOfAnotherKindIsReplaced(): void
+    {
+        $base = self::HEAD . "<resources>\n    <string name=\"n\">%d files</string>\n</resources>\n";
+
+        $this->assertSame(
+            self::HEAD . "<resources>\n    <plurals name=\"n\">\n        <item quantity=\"one\">%1\$d file</item>\n        <item quantity=\"other\">%1\$d files</item>\n    </plurals>\n</resources>\n",
+            (new AndroidXmlFormatter())->formatOver(self::file(['n' => '{0, plural, one {{0, number, ::precision-integer group-off} file} other {{0, number, ::precision-integer group-off} files}}']), $base),
+        );
+    }
+
+    #[Test]
+    public function aResourceItCannotReadIsWrittenAnew(): void
+    {
+        $base = self::HEAD . "<resources>\n    <string name=\"a\">%5d</string>\n</resources>\n";
+
+        $this->assertStringContainsString('<string name="a">Fixed</string>', (new AndroidXmlFormatter())->formatOver(self::file(['a' => 'Fixed']), $base));
+    }
+
+    #[Test]
+    public function anUnchangedArrayAndAnUnreadableText(): void
+    {
+        $base = self::HEAD . "<resources>\n    <string-array name=\"d\">\n      <item>Mo</item>\n    </string-array>\n    <string name=\"b\">{broken</string>\n</resources>\n";
+        $file = TranslationFile::single('en', new FilePathContainer(['d' => new FilePathContainer([(new Parser())->parse('Mo')]), 'b' => (new Parser())->parse('Fixed')]));
+        $expected = str_replace('{broken', 'Fixed', $base);
+
+        $this->assertSame($expected, (new AndroidIcuXmlFormatter())->formatOver($file, $base));
+        $this->assertSame($expected, (new AndroidXmlFormatter())->formatOver($file, str_replace('{broken', '%5d', $base)));
+    }
+
+    #[Test]
+    public function newResourcesBeforeTheFirstOneAndInAnEmptyFile(): void
+    {
+        $file = self::file(['a' => 'A', 'b' => 'B']);
+
+        $this->assertSame(
+            self::HEAD . "<resources>\n    <string name=\"a\">A</string>\n    <string name=\"b\">B</string>\n</resources>\n",
+            (new AndroidXmlFormatter())->formatOver($file, self::HEAD . "<resources>\n    <string name=\"b\">B</string>\n</resources>\n"),
+        );
+        $this->assertSame(
+            self::HEAD . "<resources>\n    <string name=\"a\">A</string>\n    <string name=\"b\">B</string>\n</resources>\n",
+            (new AndroidXmlFormatter())->formatOver($file, self::HEAD . '<resources/>'),
+        );
+    }
+
+    #[Test]
+    public function icuResourcesAreUpdatedToo(): void
+    {
+        $base = self::HEAD . "<resources>\n    <!-- kept -->\n    <string name=\"a\">{n, plural, one {# file} other {# files}}</string>\n    <string-array name=\"days\">\n        <item>Mo</item>\n    </string-array>\n</resources>\n";
+        $file = TranslationFile::single('en', new FilePathContainer([
+            'a' => (new Parser())->parse('{n, plural, one {# file} other {# files}}'),
+            'days' => new FilePathContainer([(new Parser())->parse('Mon')]),
+        ]));
+
+        $this->assertSame(
+            str_replace('<item>Mo</item>', '<item>Mon</item>', $base),
+            (new AndroidIcuXmlFormatter())->formatOver($file, $base),
+        );
+    }
+
+    private function fixture(string $name): string
+    {
+        return (string) file_get_contents(__DIR__ . '/fixtures/' . $name);
+    }
+}

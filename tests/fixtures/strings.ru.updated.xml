@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+    <!-- Переводы -->
+    <string name="dont">Не \"цитируй\" меня</string>
+    <string name="bold">Привет <b>%1$s</b>!</string>
+    <string name="cdata"><![CDATA[<a href="https://example.com">link</a>]]></string>
+    <string name="sale" formatted="false">Скидка 50%</string>
+    <string name="literal" formatted="false">%s is not a placeholder</string>
+    <string name="spaces">\u0020\u0020two \u0020spaces \u0020</string>
+    <string name="tom">Tom &amp; Jerry</string>
+    <string name="welcome">Welcome, <xliff:g id="name" example="Bob">%1$s</xliff:g>!</string>
+    <string name="money">Total: %1$.2f</string>
+    <string name="unindexed">%s: %d новых</string>
+    <plurals name="items_count">
+        <!-- русские формы -->
+        <item quantity="one">%d предмет</item>
+        <item quantity="other">%d предметов</item>
+    </plurals>
+    <string-array name="days">
+        <item>Пн</item>
+        <item>Вт</item>
+    </string-array>
+    <dimen name="padding">8dp</dimen>
+</resources>
