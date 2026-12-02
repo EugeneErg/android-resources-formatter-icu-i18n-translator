@@ -31,6 +31,12 @@ file_put_contents('res/values-ru/strings.xml', $translator->updateFile('android'
 | Strings in the file | printf: `Hi %1$s, %2$d new` | ICU: `Hi {name}, {count, plural, …}` |
 | The app formats with | `getString(id, args)`, `getQuantityString()` | `android.icu.text.MessageFormat` (API 24+) |
 | Plurals | `<plurals>` | an ICU plural inside a `<string>` |
+| `select`, `selectordinal`, two plurals | refused: native resources have none | yes |
+
+Native Android resources have no `select`: a message with one fails in `AndroidXmlFormatter` with the resource
+name. Write such strings as ICU with `AndroidIcuXmlFormatter`, as Google advises for gender and other selects. The
+grammatical gender of the user (Android 14, `values-fr-feminine/`) is a set of resource folders, not a select, and
+is not supported yet.
 
 ## What is handled
 

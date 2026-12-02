@@ -186,6 +186,15 @@ final class AndroidXmlFormatterTest extends TestCase
     }
 
     #[Test]
+    public function aSelectPointsToTheIcuFormatter(): void
+    {
+        $this->expectException(AndroidResourceException::class);
+        $this->expectExceptionMessage('write ICU strings with AndroidIcuXmlFormatter');
+
+        (new AndroidXmlFormatter())->format(Files::file(['key' => '{0, select, male {He} other {They}}']));
+    }
+
+    #[Test]
     public function printfWithoutIcuFormFailsWithTheName(): void
     {
         $this->expectException(AndroidResourceException::class);
