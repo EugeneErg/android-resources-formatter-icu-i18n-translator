@@ -15,6 +15,8 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
+use EugeneErg\IcuI18nTranslator\Markup\Markup;
+use EugeneErg\IcuI18nTranslator\MarkupFormatterInterface;
 use EugeneErg\IcuI18nTranslator\MergingFormatterInterface;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Plural;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\Types;
@@ -30,7 +32,7 @@ use Throwable;
  * the texts are taken as ICU as they are. A <plurals> element, if present, becomes an ICU
  * plural named after the resource; every message is written as a <string>.
  */
-final readonly class AndroidIcuXmlFormatter implements MergingFormatterInterface
+final readonly class AndroidIcuXmlFormatter implements MarkupFormatterInterface, MergingFormatterInterface
 {
     public function __construct(
         private Parser $parser = new Parser(),
@@ -63,6 +65,14 @@ final readonly class AndroidIcuXmlFormatter implements MergingFormatterInterface
         }
 
         return $texts;
+    }
+
+    /**
+     * Texts are XML: <b>, <a href>, <xliff:g> stay; <xliff:g> holds what is not translated.
+     */
+    public function markup(): Markup
+    {
+        return new Markup(['xliff:g']);
     }
 
     public function languages(): FileLanguages
