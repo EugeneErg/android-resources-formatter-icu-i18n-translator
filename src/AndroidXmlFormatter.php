@@ -241,7 +241,8 @@ final readonly class AndroidXmlFormatter implements MarkupFormatterInterface, Me
         $plural = reset($selects);
 
         if (count($selects) > 1 || !$plural instanceof Plural) {
-            throw new AndroidResourceException('Android has a plural over a whole string only: no select, selectordinal or second plural.');
+            throw new AndroidResourceException('Android has a plural over a whole string only: no select, selectordinal or second plural. '
+                . 'For these, write ICU strings with AndroidIcuXmlFormatter (android.icu.text.MessageFormat, API 24+).');
         }
 
         $position = (int) array_key_first($selects);
