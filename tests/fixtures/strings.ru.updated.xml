@@ -3,7 +3,7 @@
     <!-- Переводы -->
     <string name="dont">Не \"цитируй\" меня</string>
     <string name="bold">Привет <b>%1$s</b>!</string>
-    <string name="cdata"><![CDATA[<a href="https://example.com">link</a>]]></string>
+    <string name="cdata">&lt;a href=\"https://example.com\"&gt;link&lt;/a&gt;</string>
     <string name="sale" formatted="false">Скидка 50%</string>
     <string name="literal" formatted="false">%s is not a placeholder</string>
     <string name="spaces">\u0020\u0020two \u0020spaces \u0020</string>

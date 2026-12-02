@@ -15,6 +15,8 @@ use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
 use EugeneErg\IcuI18nTranslator\FileLanguages;
+use EugeneErg\IcuI18nTranslator\Markup\Markup;
+use EugeneErg\IcuI18nTranslator\MarkupFormatterInterface;
 use EugeneErg\IcuI18nTranslator\MergingFormatterInterface;
 use EugeneErg\IcuI18nTranslator\Syntax\TextSyntax;
 use EugeneErg\ICUMessageFormatParser\DataTransferObjects\AbstractSelect;
@@ -44,7 +46,7 @@ use function count;
  * - What Android cannot express (select, two plurals, "=0", an offset, a printf format
  *   without an ICU equivalent) fails with the resource name instead of being changed.
  */
-final readonly class AndroidXmlFormatter implements MergingFormatterInterface
+final readonly class AndroidXmlFormatter implements MarkupFormatterInterface, MergingFormatterInterface
 {
     private IcuConverter $icu;
 
@@ -86,6 +88,14 @@ final readonly class AndroidXmlFormatter implements MergingFormatterInterface
         }
 
         return $texts;
+    }
+
+    /**
+     * Texts are XML: <b>, <a href>, <xliff:g> stay; <xliff:g> holds what is not translated.
+     */
+    public function markup(): Markup
+    {
+        return new Markup(['xliff:g']);
     }
 
     public function languages(): FileLanguages

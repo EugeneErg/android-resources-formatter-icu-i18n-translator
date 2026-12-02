@@ -37,7 +37,11 @@ file_put_contents('res/values-ru/strings.xml', $translator->updateFile('android'
 - **Escapes** are resolved on import and written back on export: `\'` `\"` `\\` `\n` `\t` `\@` `\?` `\uXXXX`.
   An apostrophe is always escaped on export, because an unescaped one breaks the build. Whitespace collapses as aapt
   collapses it, and `"quoted"` spans keep their spaces. Spaces that aapt would drop are written as `\u0020`.
-- **Markup** stays in the text: `<b>`, `<i>`, `<a href>`, `<xliff:g>`, CDATA, `&amp;`. Translators see it and keep it.
+- **Markup** stays in the text: `<b>`, `<i>`, `<a href>`, `<xliff:g>`, CDATA, `&amp;`. Both formatters implement
+  `MarkupFormatterInterface` (core 4.4), so the translator keeps it: providers see only the words, every tag is a
+  placeholder that must come back once and nest, `<xliff:g>` with its content (`%1$s`, an example) is not
+  translated, and a translation with other markup is not imported. CDATA is words: its HTML is text, and a
+  translation writes it escaped (`&lt;a href=\"…\"&gt;`), which is the same string to Android.
   If a provider breaks a tag, the text is written escaped, so the app still builds.
 - **Not imported**: `translatable="false"`, references (`@string/other`, `?attr/x`) and other resource types (`dimen`,
   `color`, `integer-array`). These are not texts to translate.
