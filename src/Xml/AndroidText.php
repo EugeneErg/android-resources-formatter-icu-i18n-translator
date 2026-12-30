@@ -8,8 +8,11 @@ use DOMCdataSection;
 use DOMDocument;
 use DOMDocumentFragment;
 use DOMElement;
+use DOMEntity;
+use DOMEntityReference;
 use DOMNode;
 use DOMText;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Exceptions\AndroidResourceException;
 
 use function assert;
 use function count;
@@ -152,6 +155,8 @@ final class AndroidText
                 $text .= '<![CDATA[' . $child->data . ']]>';
             } elseif ($child instanceof DOMText) {
                 $text .= htmlspecialchars(self::unescape($child->data), ENT_NOQUOTES|ENT_XML1);
+            } elseif ($child instanceof DOMEntityReference) {
+                $text .= self::readChildren(self::entity($child));
             } elseif ($child instanceof DOMElement) {
                 $text .= '<' . $child->nodeName;
 
@@ -166,6 +171,18 @@ final class AndroidText
         }
 
         return $text;
+    }
+
+    /**
+     * What a reference to an entity of the DOCTYPE stands for: `&app_name;` is shown as its value.
+     */
+    private static function entity(DOMEntityReference $reference): DOMNode
+    {
+        $entity = $reference->ownerDocument?->doctype?->entities->getNamedItem($reference->nodeName);
+
+        return $entity instanceof DOMEntity && $entity->hasChildNodes()
+            ? $entity
+            : throw new AndroidResourceException('&' . $reference->nodeName . '; has no text in this file.');
     }
 
     private static function writeNode(DOMNode $node, DOMDocument $document, bool $atStart, bool $atEnd): DOMNode

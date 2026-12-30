@@ -49,6 +49,8 @@ is not supported yet.
   translated, and a translation with other markup is not imported. CDATA is words: its HTML is text, and a
   translation writes it escaped (`&lt;a href=\"…\"&gt;`), which is the same string to Android.
   If a provider breaks a tag, the text is written escaped, so the app still builds.
+- **Entities** of the file's own DOCTYPE, `&app_name;`, are read as their values, as Android shows them. A text that is
+  written holds the value; one that stays as it was keeps the reference.
 - **Not imported**: `translatable="false"`, references (`@string/other`, `?attr/x`) and other resource types (`dimen`,
   `color`, `integer-array`). These are not texts to translate.
 - **printf ↔ ICU** comes from [printf-format-parser](https://github.com/EugeneErg/printf-format-parser) in its Java dialect.
