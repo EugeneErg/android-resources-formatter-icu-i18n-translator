@@ -6,6 +6,7 @@ namespace Tests;
 
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidIcuXmlFormatter;
 use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\AndroidXmlFormatter;
+use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Exceptions\AndroidResourceException;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\FilePathContainer;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\Message;
 use EugeneErg\IcuI18nTranslator\DataTransferObjects\TranslationFile;
@@ -53,6 +54,34 @@ final class FormatOverTest extends TestCase
             self::HEAD . "<resources xmlns:tools=\"http://schemas.android.com/tools\">\n    <string name=\"a\" tools:ignore=\"Typos\">New</string>\n</resources>\n",
             (new AndroidXmlFormatter())->formatOver(self::file(['a' => 'New']), $base),
         );
+    }
+
+    /**
+     * Android shows the value of an entity, so it is in the text; where a text is not changed, the reference stays.
+     */
+    #[Test]
+    public function entitiesOfTheFileAreReadAsTheirValues(): void
+    {
+        $base = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE resources [\n<!ENTITY app \"Acme\">\n<!ENTITY pro \"<b>&app;</b> Pro\">\n]>\n"
+            . "<resources>\n    <string name=\"a\">Welcome to &app;!</string>\n    <string name=\"b\">Try &pro; now</string>\n</resources>\n";
+        $formatter = new AndroidXmlFormatter();
+        $messages = array_map(static fn (FilePathContainer|Message $message): string => $message instanceof Message ? (string) $message->types : '', $formatter->parse($base, 'en')->first()->children);
+
+        $this->assertSame(['a' => 'Welcome to Acme!', 'b' => 'Try <b>Acme</b> Pro now'], $messages);
+        $this->assertSame($base, $formatter->formatOver(self::file($messages), $base));
+        $this->assertSame(
+            str_replace('Welcome to &app;!', 'Hi, Acme!', $base),
+            $formatter->formatOver(self::file(['a' => 'Hi, Acme!'] + $messages), $base),
+        );
+    }
+
+    #[Test]
+    public function anEntityWithoutATextInTheFileIsRefused(): void
+    {
+        $this->expectException(AndroidResourceException::class);
+        $this->expectExceptionMessage('&app; has no text in this file.');
+
+        (new AndroidXmlFormatter())->parse('<!DOCTYPE resources [<!ENTITY app SYSTEM "app.txt">]><resources><string name="a">&app;</string></resources>', 'en');
     }
 
     #[Test]
