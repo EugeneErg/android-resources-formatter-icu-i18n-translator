@@ -16,6 +16,7 @@ use EugeneErg\AndroidResourcesFormatterIcuI18nTranslator\Exceptions\AndroidResou
 
 use function assert;
 use function count;
+use function sprintf;
 use function strlen;
 
 use const ENT_NOQUOTES;
@@ -48,6 +49,12 @@ final class AndroidText
      */
     private const COLLAPSED = "\u{E000}";
 
+    /**
+     * Control characters while a text is XML, which has no form for them: U+0001 is U+FDD1, one of the 32 characters
+     * Unicode keeps free for a program's own use. In the file they are `\u0001`.
+     */
+    private const CONTROL = 0xFDD0;
+
     public static function read(DOMElement $element): string
     {
         $text = self::readChildren($element);
@@ -63,6 +70,8 @@ final class AndroidText
     public static function write(string $text, DOMDocument $document): DOMDocumentFragment
     {
         $source = new DOMDocument();
+        // a tab and a line feed stay; XML reads a carriage return as a line feed
+        $text = (string) preg_replace_callback('/[\\x00-\\x08\\x0B-\\x1F]/', static fn (array $match): string => mb_chr(self::CONTROL + mb_ord($match[0])), $text);
         $wrapped = '<r xmlns:xliff="' . self::XLIFF_NAMESPACE . '">' . $text . '</r>';
 
         if (!@$source->loadXML($wrapped, LIBXML_NONET) || $source->documentElement === null) {
@@ -88,6 +97,8 @@ final class AndroidText
     public static function escape(string $text, bool $atStart = true, bool $atEnd = true): string
     {
         $escaped = strtr($text, ['\\' => '\\\\', "\n" => '\\n', "\t" => '\\t', "'" => "\\'", '"' => '\\"']);
+
+        $escaped = (string) preg_replace_callback('/[\\x{FDD0}-\\x{FDEF}]/u', static fn (array $match): string => sprintf('\\u%04x', mb_ord($match[0]) - self::CONTROL), $escaped);
 
         if ($atStart && ($escaped[0] ?? '') === '@' || $atStart && ($escaped[0] ?? '') === '?') {
             $escaped = '\\' . $escaped;
@@ -134,7 +145,7 @@ final class AndroidText
                 }
             } elseif ($char === '"') {
                 $quoted = !$quoted;
-            } elseif (!$quoted && preg_match('/\\s/u', $char) === 1) {
+            } elseif (!$quoted && preg_match('/\\s/', $char) === 1) {
                 if (!str_ends_with($result, self::COLLAPSED)) {
                     $result .= self::COLLAPSED;
                 }
