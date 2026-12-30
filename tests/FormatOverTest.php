@@ -84,6 +84,22 @@ final class FormatOverTest extends TestCase
         (new AndroidXmlFormatter())->parse('<!DOCTYPE resources [<!ENTITY app SYSTEM "app.txt">]><resources><string name="a">&app;</string></resources>', 'en');
     }
 
+    /**
+     * aapt collapses spaces, and U+00A0 is not one; control characters and a carriage return are written as `\\u000d`.
+     */
+    #[Test]
+    public function charactersXmlLosesStay(): void
+    {
+        $formatter = new AndroidXmlFormatter();
+        $text = "a\r\nb\x01 <b>c\x1F</b> d\u{A0}\u{A0}";
+        $written = $formatter->format(self::file(['a' => $text]));
+
+        $this->assertStringContainsString('a\\u000d\\nb\\u0001 <b>c\\u001f</b> d', $written);
+        $child = $formatter->parse($written, 'en')->first()->children['a'];
+        $this->assertInstanceOf(Message::class, $child);
+        $this->assertSame($text, (string) $child->types);
+    }
+
     #[Test]
     public function aResourceOfAnotherKindIsReplaced(): void
     {
